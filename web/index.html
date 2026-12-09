@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>selfheal: idea to running app</title>
+<style>
+  :root {
+    --bg: #0f1115; --panel: #171a21; --line: #2a2f3a; --text: #e6e8ee; --muted: #9aa3b2;
+    --accent: #6ea8fe; --good: #4ec98b; --bad: #f2777a; --warn: #f0c36b;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+         background: var(--bg); color: var(--text); }
+  header { padding: 18px 24px; border-bottom: 1px solid var(--line); display: flex;
+           align-items: baseline; gap: 14px; }
+  header h1 { margin: 0; font-size: 20px; }
+  header span { color: var(--muted); font-size: 14px; }
+  main { display: grid; grid-template-columns: 400px 1fr; height: calc(100vh - 61px); }
+  .left { border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+  .composer { padding: 16px; border-bottom: 1px solid var(--line); }
+  textarea { width: 100%; height: 90px; resize: vertical; background: var(--panel); color: var(--text);
+             border: 1px solid var(--line); border-radius: 8px; padding: 10px; font: inherit; }
+  .row { display: flex; gap: 8px; margin-top: 10px; align-items: center; }
+  button { background: var(--accent); color: #0b1020; border: 0; border-radius: 8px; padding: 9px 16px;
+           font-weight: 600; cursor: pointer; }
+  button:disabled { opacity: .5; cursor: default; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .chip { background: var(--panel); border: 1px solid var(--line); color: var(--muted); border-radius: 999px;
+          padding: 4px 10px; font-size: 12px; cursor: pointer; }
+  .chip:hover { color: var(--text); }
+  .status { font-size: 13px; color: var(--muted); }
+  .timeline { flex: 1; overflow-y: auto; padding: 12px 16px; }
+  .event { border-left: 3px solid var(--line); padding: 6px 10px; margin-bottom: 8px; font-size: 14px; }
+  .event.step { border-color: var(--accent); }
+  .event.fix { border-color: var(--warn); }
+  .event.success { border-color: var(--good); }
+  .event.failure { border-color: var(--bad); }
+  .event .time { color: var(--muted); font-size: 11px; margin-right: 6px; }
+  .event details { margin-top: 4px; }
+  .event summary { color: var(--muted); font-size: 12px; cursor: pointer; }
+  .event pre { white-space: pre-wrap; word-break: break-word; font-size: 11.5px; background: var(--panel);
+               padding: 8px; border-radius: 6px; max-height: 260px; overflow: auto; }
+  .metrics { padding: 10px 16px; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted);
+             display: flex; gap: 14px; flex-wrap: wrap; }
+  .right { display: flex; flex-direction: column; min-height: 0; }
+  .tabs { display: flex; gap: 4px; padding: 8px 12px; border-bottom: 1px solid var(--line); }
+  .tab { background: transparent; color: var(--muted); border: 1px solid transparent; }
+  .tab.active { color: var(--text); border-color: var(--line); background: var(--panel); }
+  .pane { flex: 1; min-height: 0; display: none; }
+  .pane.active { display: block; }
+  iframe { width: 100%; height: 100%; border: 0; background: #fff; }
+  #codePane pre { margin: 0; height: 100%; overflow: auto; padding: 16px; font-size: 12.5px;
+                  background: var(--panel); }
+  .empty { padding: 40px; color: var(--muted); }
+  @media (max-width: 860px) { main { grid-template-columns: 1fr; height: auto; } .right { height: 80vh; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>selfheal</h1>
+  <span>Describe an app. An AI writes it, a C++ sandbox runs it, and it fixes its own bugs until the tests pass.</span>
+</header>
+<main>
+  <section class="left">
+    <div class="composer">
+      <textarea id="prompt" placeholder="e.g. Expense tracker with categories and a monthly total"></textarea>
+      <div class="row">
+        <button id="buildButton">Build it</button>
+        <span class="status" id="statusText">Idle</span>
+      </div>
+      <div class="chips" id="examples"></div>
+    </div>
+    <div class="timeline" id="timeline"></div>
+    <div class="metrics" id="metrics"></div>
+  </section>
+  <section class="right">
+    <div class="tabs">
+      <button class="tab active" data-pane="previewPane">Preview</button>
+      <button class="tab" data-pane="codePane">Code</button>
+      <button class="tab" id="openTab" style="margin-left:auto">Open in new tab</button>
+    </div>
+    <div class="pane active" id="previewPane">
+      <div class="empty" id="previewEmpty">Your app will appear here once all its checks pass.</div>
+      <iframe id="previewFrame" style="display:none" sandbox="allow-scripts allow-forms allow-same-origin"></iframe>
+    </div>
+    <div class="pane" id="codePane"><pre id="codeView">No code yet.</pre></div>
+  </section>
+</main>
+
+<script>
+const exampleIdeas = [
+  "Todo list with due dates and a filter for overdue items",
+  "Expense tracker with categories and a monthly total",
+  "URL shortener that counts clicks",
+  "Guestbook where visitors leave a name and a message",
+  "Habit tracker with a daily streak counter",
+];
+
+const promptBox = document.getElementById("prompt");
+const buildButton = document.getElementById("buildButton");
+const statusText = document.getElementById("statusText");
+const timeline = document.getElementById("timeline");
+const metrics = document.getElementById("metrics");
+const previewFrame = document.getElementById("previewFrame");
+const previewEmpty = document.getElementById("previewEmpty");
+const codeView = document.getElementById("codeView");
+
+let currentRunId = null;
+let lastEventIndex = -1;
+let pollTimer = null;
+
+for (const idea of exampleIdeas) {
+  const chip = document.createElement("span");
+  chip.className = "chip";
+  chip.textContent = idea;
+  chip.onclick = () => { promptBox.value = idea; };
+  document.getElementById("examples").appendChild(chip);
+}
+
+for (const tab of document.querySelectorAll(".tab[data-pane]")) {
+  tab.onclick = () => {
+    document.querySelectorAll(".tab[data-pane]").forEach(t => t.classList.remove("active"));
+    document.querySelectorAll(".pane").forEach(p => p.classList.remove("active"));
+    tab.classList.add("active");
+    document.getElementById(tab.dataset.pane).classList.add("active");
+  };
+}
+
+document.getElementById("openTab").onclick = () => {
+  if (previewFrame.src) window.open(previewFrame.src, "_blank");
+};
+
+function escapeHtml(text) {
+  return text.replace(/[&<>"']/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
+}
+
+function addEvent(event, startMs) {
+  const item = document.createElement("div");
+  item.className = "event " + event.kind;
+  const seconds = ((event.ts - startMs) / 1000).toFixed(1);
+  let html = `<span class="time">+${seconds}s</span>${escapeHtml(event.message)}`;
+  if (event.detail) {
+    const open = event.kind === "failure" ? "" : "";
+    html += `<details ${open}><summary>details</summary><pre>${escapeHtml(event.detail)}</pre></details>`;
+  }
+  item.innerHTML = html;
+  timeline.appendChild(item);
+  timeline.scrollTop = timeline.scrollHeight;
+}
+
+function showMetrics(run) {
+  const parts = [
+    `status: ${run.status}`,
+    `attempts: ${run.attempts}`,
+    `tokens in/out: ${run.input_tokens}/${run.output_tokens}`,
+  ];
+  if (run.cold_start_ms >= 0) parts.push(`cold start: ${run.cold_start_ms} ms`);
+  if (run.finished_ms > 0) parts.push(`total: ${((run.finished_ms - run.created_ms) / 1000).toFixed(1)} s`);
+  metrics.innerHTML = parts.map(p => `<span>${escapeHtml(p)}</span>`).join("");
+}
+
+async function loadCode() {
+  const response = await fetch(`api/runs/${currentRunId}/code`);
+  const code = await response.text();
+  codeView.textContent = code || "No code yet.";
+}
+
+async function poll() {
+  try {
+    const response = await fetch(`api/runs/${currentRunId}?after=${lastEventIndex}`);
+    const run = await response.json();
+    for (const event of run.events) {
+      addEvent(event, run.created_ms);
+      lastEventIndex = event.index;
+    }
+    statusText.textContent = run.status;
+    showMetrics(run);
+    if (run.events.length > 0) loadCode();
+
+    if (run.status === "live") {
+      previewEmpty.style.display = "none";
+      previewFrame.style.display = "block";
+      previewFrame.src = run.preview_url;
+      finish();
+    } else if (run.status === "failed") {
+      finish();
+    }
+  } catch (error) {
+    statusText.textContent = "connection problem, retrying...";
+  }
+}
+
+function finish() {
+  clearInterval(pollTimer);
+  pollTimer = null;
+  buildButton.disabled = false;
+}
+
+buildButton.onclick = async () => {
+  const prompt = promptBox.value.trim();
+  if (prompt.length < 5) {
+    statusText.textContent = "Describe the app in a few words first.";
+    return;
+  }
+  buildButton.disabled = true;
+  timeline.innerHTML = "";
+  metrics.innerHTML = "";
+  codeView.textContent = "No code yet.";
+  previewFrame.style.display = "none";
+  previewFrame.removeAttribute("src");
+  previewEmpty.style.display = "block";
+  lastEventIndex = -1;
+
+  const response = await fetch("api/runs", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ prompt }),
+  });
+  const data = await response.json();
+  if (!response.ok) {
+    statusText.textContent = data.error || "could not start";
+    buildButton.disabled = false;
+    return;
+  }
+  currentRunId = data.run_id;
+  statusText.textContent = "queued";
+  pollTimer = setInterval(poll, 1000);
+  poll();
+};
+</script>
+</body>
+</html>

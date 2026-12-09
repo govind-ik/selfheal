@@ -1,6 +1,6 @@
 .env
 .venv-apps/
+build/
 sandboxes/
 test_apps/*/app.log
-build/
 sandbox_test
