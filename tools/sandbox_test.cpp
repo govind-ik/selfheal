@@ -26,8 +26,8 @@ int main(int argc, char** argv) {
     const int wallSeconds = std::stoi(argv[2]);
 
     SandboxConfig config;
-    std::string home = envOr("HOME", ".");
-    config.pythonPath = envOr("SELFHEAL_PYTHON", home + "/forge/.venv-apps/bin/python");
+    std::string defaultPython = std::filesystem::current_path().string() + "/.venv-apps/bin/python";
+    config.pythonPath = envOr("SELFHEAL_PYTHON", defaultPython);
     if (access(config.pythonPath.c_str(), X_OK) != 0) {
         config.pythonPath = access("/usr/bin/python3", X_OK) == 0 ? "/usr/bin/python3" : "/usr/local/bin/python3";
     }

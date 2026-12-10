@@ -13,7 +13,7 @@ proxy. The only Python is the generated apps, which run inside the sandboxes.
 ## Why this project
 
 Emergent listed six hard problems between an idea and a working business. selfheal is a
-very small version of an app builder, built to hit each of them:
+very small app builder; this is where it touches each one (security only partly):
 
 | Problem | Where selfheal hits it |
 | --- | --- |
@@ -22,7 +22,7 @@ very small version of an app builder, built to hit each of them:
 | Evals | Each run records attempts, tokens, cold start and total time |
 | Compute | C++ sandbox manager: fork/exec, rlimits, port pool, LRU eviction, idle reaper |
 | Shipping | Generated code is tested automatically before anyone sees it |
-| Security and scale | Separate unprivileged user, clean env, resource limits, rate limits, bounded queue |
+| Security and scale | Partly: clean env, resource limits, rate limits, bounded queue. Separate unprivileged user only in Docker/local runs; no namespaces or seccomp |
 
 ## Architecture
 
@@ -57,20 +57,26 @@ One build, end to end:
 | CPU limit | `RLIMIT_CPU` soft (SIGXCPU) + hard (SIGKILL 1 s later) |
 | Memory limit | `RLIMIT_AS` 1 GB, `MALLOC_ARENA_MAX=2` so threads don't burn virtual memory |
 | File size limit | `RLIMIT_FSIZE` 50 MB |
-| Fork-bomb limit | `RLIMIT_NPROC` for the dedicated `sandbox` user |
+| Fork-bomb limit | `RLIMIT_NPROC` for the dedicated `sandbox` user (Docker/local only, off on Render) |
 | No secrets | clean environment: the app never sees the API key |
-| Not root | `setgroups` / `setgid` / `setuid` to `sandbox` before exec |
+| Not root | `setgroups` / `setgid` / `setuid` to `sandbox` before exec (Docker/local only, off on Render) |
 | Hang protection | wall-clock health timeout (the CPU limit cannot catch a sleeping app) |
 
-**Not done (known gaps):** network, filesystem and PID namespaces, seccomp syscall filtering.
-A sandboxed app can still make outbound network calls and read world-readable files.
-Production systems use namespaces + seccomp, gVisor or Firecracker microVMs for that.
+**Not done (known gaps):**
+- No network, filesystem or PID namespaces and no seccomp: an app can make outbound calls
+  and read world-readable files. Production would use namespaces + seccomp, gVisor or Firecracker.
+- On the Render deploy apps run as the server's user (see BUILD_LOG), so no separate user
+  and no RLIMIT_NPROC there.
+- RLIMIT_NPROC counts every process of a user, so even with the `sandbox` user it caps all
+  apps together, not each one. cgroups (pids.max) would give a per-app limit.
+- An app can call setsid() and leave its process group, so kill(-pgid) would miss it.
+- Apps must use relative URLs; one that calls fetch("/x") bypasses <base href> and breaks in preview.
 
 ## Run it locally (Linux / WSL)
 
 ```bash
 sudo apt install -y build-essential cmake libcurl4-openssl-dev python3 python3-venv
-python3 -m venv ~/forge/.venv-apps && ~/forge/.venv-apps/bin/pip install fastapi uvicorn
+python3 -m venv .venv-apps && .venv-apps/bin/pip install fastapi uvicorn   # inside the repo folder
 
 cmake -S . -B build && cmake --build build -j
 cp .env.example .env   # add GEMINI_API_KEY and GEMINI_MODEL

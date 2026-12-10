@@ -28,7 +28,7 @@ Each entry: what we chose, what else we considered, and why.
 
 ## RLIMIT_NPROC only with a dedicated sandbox user
 - Why: RLIMIT_NPROC counts every process and thread of the whole user. On a developer laptop it
-  breaks unrelated programs; with a dedicated `sandbox` user it is an exact fork-bomb cap.
+  breaks unrelated programs; with a dedicated `sandbox` user it caps all sandboxed apps together (not each one).
 
 ## MALLOC_ARENA_MAX=2 in the app environment
 - Why: glibc reserves ~64 MB of virtual memory per thread arena; a threaded FastAPI app could
@@ -37,7 +37,7 @@ Each entry: what we chose, what else we considered, and why.
 ## Clean environment for apps
 - Why: apps get only PORT, PATH, HOME and two Python settings, so they never see GEMINI_API_KEY.
 
-## Hand-written agent loop, no framework
+## Custom agent loop, no framework
 - Why: the retry, context and stopping logic is the product. ~300 lines we own and can change
   live, instead of a framework hiding them.
 
@@ -68,7 +68,7 @@ Each entry: what we chose, what else we considered, and why.
 
 ## Gemini via libcurl, key in a header
 - Why: the key in x-goog-api-key never appears in URLs or logs. One curl handle per request
-  because handles must not be shared between threads. Retries on 429/5xx with 1/2/4 s backoff.
+  because handles must not be shared between threads. Retry and fallback rules: see "Model fallback list" below.
 
 ## LlmClient interface + scripted mock
 - Why: the heal loop can be tested end to end without an API key (SELFHEAL_LLM=mock writes a

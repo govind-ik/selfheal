@@ -3,6 +3,13 @@
 What broke while building, and how it was fixed. Newest first.
 
 ## 2026-12-10 (night)
+- **Stopped apps kept running on Render and answered on reused ports.** The eval showed a
+  1 ms "cold start", impossible for a fresh Python app: the port was still served by an
+  old app. Stopping an app on Render did not kill processes owned by the separate `sandbox`
+  user (the errno was not captured; running apps as the server's user made the problem
+  go away, which points to a permission limit on that host).
+  Fix: on this host apps run as the server's user (SELFHEAL_SANDBOX_USER empty); the
+  dedicated user stays on for Docker and local runs. Trade-off listed in README known gaps.
 - **Builds 4 and 5 of the live eval hung until the eval timed out.** Both started when 3
   apps were already live, so the oldest had to be evicted. Eviction did kill(-pgid) and
   then a blocking waitpid(pid, 0) while holding the sandbox manager's mutex: if the

@@ -9,6 +9,7 @@
 #include <unistd.h>
 
 #include <cstdlib>
+#include <filesystem>
 #include <memory>
 #include <iostream>
 #include <thread>
@@ -31,8 +32,9 @@ static void printUsage() {
 
 static SandboxConfig sandboxConfigFromEnv() {
     SandboxConfig config;
-    std::string home = envOr("HOME", ".");
-    config.pythonPath = envOr("SELFHEAL_PYTHON", home + "/forge/.venv-apps/bin/python");
+    // Default: the venv inside the folder selfheal is started from (the repo root).
+    std::string defaultPython = std::filesystem::current_path().string() + "/.venv-apps/bin/python";
+    config.pythonPath = envOr("SELFHEAL_PYTHON", defaultPython);
     if (access(config.pythonPath.c_str(), X_OK) != 0) {
         // Fall back to a system python (works if fastapi is installed there).
         for (const char* candidate : {"/usr/bin/python3", "/usr/local/bin/python3"}) {
