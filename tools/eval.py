@@ -18,7 +18,7 @@ PROMPTS = [
     "Habit tracker with a daily streak counter",
 ]
 
-BUILD_TIMEOUT_SECONDS = 300
+BUILD_TIMEOUT_SECONDS = 600
 
 
 def call(base_url, path, body=None):

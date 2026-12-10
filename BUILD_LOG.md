@@ -2,6 +2,15 @@
 
 What broke while building, and how it was fixed. Newest first.
 
+## 2026-12-10 (night)
+- **Builds 4 and 5 of the live eval hung until the eval timed out.** Both started when 3
+  apps were already live, so the oldest had to be evicted. Eviction did kill(-pgid) and
+  then a blocking waitpid(pid, 0) while holding the sandbox manager's mutex: if the
+  process did not die, that call never returned and every worker froze behind the lock.
+  Fix: killAndReap() logs a failed kill (with errno), falls back to the single pid, and
+  waits at most 2 s with WNOHANG polling. Spawns and stops are now logged so the hosting
+  logs show what happened.
+
 ## 2026-12-10 (evening, after deploying)
 - **First eval on the live URL: 0/5 apps, 0 tokens.** Two different failures:
   `gemini-flash-latest` returned HTTP 503 ("high demand"), and the free tier allows only

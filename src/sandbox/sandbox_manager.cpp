@@ -9,6 +9,8 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <cerrno>
+#include <cstring>
 #include <deque>
 #include <fstream>
 #include <iostream>
@@ -25,6 +27,34 @@ static void childSetLimit(int resource, rlim_t softValue, rlim_t hardValue) {
     limit.rlim_cur = softValue;
     limit.rlim_max = hardValue;
     setrlimit(resource, &limit);
+}
+
+// Kill a sandbox's whole process group and reap it WITHOUT ever blocking
+// forever. A blocking waitpid here held the manager's mutex: if the kill did
+// not land, every worker froze (seen on the live deployment as build timeouts).
+static void killAndReap(pid_t processGroupId) {
+    if (::kill(-processGroupId, SIGKILL) != 0) {
+        int killError = errno;
+        if (killError != ESRCH) {
+            std::cerr << "[sandbox] kill(-" << processGroupId << ") failed: "
+                      << std::strerror(killError) << ", trying the single pid\n";
+        }
+        ::kill(processGroupId, SIGKILL);
+    }
+    const int pollIntervalMs = 50;
+    const int maxWaitMs = 2000;
+    for (int waitedMs = 0; waitedMs < maxWaitMs; waitedMs += pollIntervalMs) {
+        int status = 0;
+        pid_t result = waitpid(processGroupId, &status, WNOHANG);
+        bool reaped = result == processGroupId;
+        bool alreadyGone = result < 0 && errno == ECHILD;
+        if (reaped || alreadyGone) {
+            return;
+        }
+        usleep(pollIntervalMs * 1000);
+    }
+    std::cerr << "[sandbox] pid " << processGroupId
+              << " still alive 2 s after SIGKILL; moving on without it\n";
 }
 
 SandboxManager::SandboxManager(SandboxConfig config) : config_(std::move(config)) {
@@ -203,6 +233,8 @@ std::optional<SandboxInfo> SandboxManager::spawn(const std::string& sandboxId,
     close(logFd);
 
     sandbox.pid = childPid;
+    std::cerr << "[sandbox] started " << sandboxId << " (pid " << childPid << ", port "
+              << sandbox.port << (useSandboxUser_ ? ", as sandbox user" : "") << ")\n";
     sandbox.startedAt = std::chrono::steady_clock::now();
     sandbox.lastUsedAt = sandbox.startedAt;
     sandboxes_[sandboxId] = sandbox;
@@ -214,10 +246,9 @@ void SandboxManager::killLocked(const std::string& sandboxId) {
     if (it == sandboxes_.end()) {
         return;
     }
-    pid_t processGroupId = it->second.pid;
-    ::kill(-processGroupId, SIGKILL);       // negative = the whole process group
-    int status = 0;
-    waitpid(processGroupId, &status, 0);    // reap: no zombie left behind
+    std::cerr << "[sandbox] stopping " << sandboxId << " (pid " << it->second.pid
+              << ", port " << it->second.port << ")\n";
+    killAndReap(it->second.pid);            // whole group, bounded wait
     portsInUse_.erase(it->second.port);
     sandboxes_.erase(it);
 }
@@ -278,9 +309,7 @@ void SandboxManager::cleanUp(std::chrono::seconds maxIdle) {
     for (const std::string& sandboxId : idsToKill) {
         std::cerr << "[sandbox] cleaning up " << sandboxId << "\n";
         auto it = sandboxes_.find(sandboxId);
-        ::kill(-it->second.pid, SIGKILL);
-        int status = 0;
-        waitpid(it->second.pid, &status, WNOHANG);
+        killAndReap(it->second.pid);
         portsInUse_.erase(it->second.port);
         sandboxes_.erase(it);
     }
