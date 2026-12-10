@@ -108,3 +108,21 @@ The `Dockerfile` builds the C++ binary, installs Python + FastAPI for the apps, 
 | `web/index.html` | The whole UI (no framework) |
 | `tools/sandbox_test.cpp` + `test_apps/` | Sandbox tests against misbehaving apps |
 | `DECISIONS.md`, `BUILD_LOG.md` | Why things are the way they are, and what broke |
+
+## Results (live deployment on Render free tier, 10 Dec 2026)
+
+Model chain: gemini-3.7-flash → 3.6-flash → 3.5-flash → 2.5-flash → flash-lite-latest → flash-latest
+
+| App | Result | Attempts | Tokens | Cold start (ms) | Total (s) |
+| --- | --- | --- | --- | --- | --- |
+| Todo list with due dates and a filter for overdue items | first try | 1 | 2792 | 2423 | 9 |
+| Expense tracker with categories and a monthly total | first try | 1 | 2154 | 2852 | 8 |
+| URL shortener that counts clicks | healed (attempt 2) | 2 | 6533 | 2837 | 25 |
+| Guestbook where visitors leave a name and a message | first try | 1 | 1937 | 2623 | 12 |
+| Habit tracker with a daily streak counter | first try | 1 | 2812 | 2693 | 20 |
+
+**5/5 live: 4 on the first try, 1 healed by the repair loop, 0 failed.** Average cold start 2.7 s.
+
+Earlier runs the same day found two platform bugs (an eviction that could block forever,
+and killed apps surviving on Render and answering on reused ports); both are in BUILD_LOG.md.
+One run of 5 prompts is a small sample: it shows the loop works end to end, not a success rate.
