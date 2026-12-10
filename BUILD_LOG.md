@@ -2,6 +2,17 @@
 
 What broke while building, and how it was fixed. Newest first.
 
+## 2026-12-10 (evening, after deploying)
+- **First eval on the live URL: 0/5 apps, 0 tokens.** Two different failures:
+  `gemini-flash-latest` returned HTTP 503 ("high demand"), and the free tier allows only
+  20 requests per day per model, which our own testing had used up (HTTP 429).
+  Our retries made it worse: each failed build retried 3 times, burning 4 requests.
+  Fix: GEMINI_MODEL now takes an ordered list of models. 503 gets two short retries, then
+  the next model; a daily-quota 429 is never retried (it only wastes quota), it goes
+  straight to the next model; 404 (model not available to this key) also moves on.
+  Each model has its own free quota, so the list multiplies capacity.
+  The timeline now shows which model answered.
+
 ## 2026-12-10
 - **Mock model only healed the first build.** The scripted client used one shared counter,
   so the second build got the "fix" reply (no checks) on its first call and failed.

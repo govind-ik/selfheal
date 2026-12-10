@@ -73,3 +73,10 @@ Each entry: what we chose, what else we considered, and why.
 ## LlmClient interface + scripted mock
 - Why: the heal loop can be tested end to end without an API key (SELFHEAL_LLM=mock writes a
   buggy todo app, then the fix).
+
+## Model fallback list, and which errors are worth retrying
+- 503 (provider overloaded): may clear in seconds, so 2 short retries, then the next model.
+- 429 per-minute: one short wait is reasonable. 429 per-day: never retry, it cannot clear
+  soon and every retry spends quota. Go to the next model.
+- 404: this key cannot use that model; next model.
+- 400/401/403: bad key or bad request; every model would fail the same way, so stop.

@@ -13,7 +13,8 @@ struct LlmResult {
     long httpStatus = 0;
     int inputTokens = 0;
     int outputTokens = 0;
-    int attempts = 0;          // HTTP attempts including retries
+    int attempts = 0;          // HTTP attempts including retries, across all models
+    std::string modelUsed;     // which model actually answered (fallback may switch)
     std::string error;
 };
 
@@ -26,15 +27,17 @@ public:
 };
 
 // Gemini over libcurl. Thread-safe: each call uses its own CURL handle.
+// Takes an ordered list of models: if one is overloaded (503) or out of
+// quota (429), the next one is tried. Each model has its own free quota.
 class GeminiClient : public LlmClient {
 public:
-    GeminiClient(std::string apiKey, std::string model);
+    GeminiClient(std::string apiKey, std::vector<std::string> models);
     LlmResult complete(const std::string& systemPrompt, const std::string& userPrompt) override;
-    std::string name() const override { return "gemini:" + model_; }
+    std::string name() const override;
 
 private:
     std::string apiKey_;
-    std::string model_;
+    std::vector<std::string> models_;
 };
 
 // Returns canned replies in order. Used only for tests and offline demos

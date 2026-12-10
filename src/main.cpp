@@ -65,6 +65,7 @@ static int runLlmCommand(LlmClient& llm, const std::string& prompt) {
         return 1;
     }
     std::cout << result.text << "\n";
+    std::cout << "model: " << result.modelUsed << "\n";
     std::cout << "tokens: input " << result.inputTokens << ", output " << result.outputTokens
               << " | http " << result.httpStatus << " | attempts " << result.attempts << "\n";
     return 0;

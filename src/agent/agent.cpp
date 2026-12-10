@@ -256,6 +256,11 @@ void Agent::runBuild(const std::string& runId) {
             run.inputTokens += reply.inputTokens;
             run.outputTokens += reply.outputTokens;
         });
+        if (reply.ok) {
+            store_.addEvent(runId, "info", "Reply from " + reply.modelUsed + " (" +
+                            std::to_string(reply.inputTokens) + " in / " +
+                            std::to_string(reply.outputTokens) + " out tokens)");
+        }
         if (!reply.ok) {
             store_.addEvent(runId, "failure", "Model call failed: " + reply.error);
             // A model/API error is not something another attempt can heal.

@@ -25,14 +25,77 @@ static size_t appendResponseChunk(char* data, size_t size, size_t count, void* u
     return chunkBytes;
 }
 
-GeminiClient::GeminiClient(std::string apiKey, std::string model)
-    : apiKey_(std::move(apiKey)), model_(std::move(model)) {}
+GeminiClient::GeminiClient(std::string apiKey, std::vector<std::string> models)
+    : apiKey_(std::move(apiKey)), models_(std::move(models)) {}
+
+std::string GeminiClient::name() const {
+    std::string joined;
+    for (const std::string& model : models_) {
+        if (!joined.empty()) {
+            joined += " > ";
+        }
+        joined += model;
+    }
+    return "gemini:" + joined;
+}
+
+// Raw outcome of one HTTP request.
+struct HttpReply {
+    CURLcode curlCode = CURLE_OK;
+    long httpStatus = 0;
+    std::string body;
+};
+
+static HttpReply postJson(const std::string& url, const std::string& keyHeader, const std::string& requestText) {
+    HttpReply reply;
+
+    // One easy handle per request: handles must not be shared across threads.
+    CURL* curl = curl_easy_init();
+    if (curl == nullptr) {
+        reply.curlCode = CURLE_FAILED_INIT;
+        return reply;
+    }
+
+    struct curl_slist* headers = nullptr;
+    headers = curl_slist_append(headers, "Content-Type: application/json");
+    headers = curl_slist_append(headers, keyHeader.c_str());
+
+    curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
+    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
+    curl_easy_setopt(curl, CURLOPT_POSTFIELDS, requestText.c_str());
+    curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE, static_cast<long>(requestText.size()));
+    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, appendResponseChunk);
+    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &reply.body);
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT, 120L);         // thinking models can be slow
+    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 15L);
+    curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);          // required with threads + timeouts
+
+    reply.curlCode = curl_easy_perform(curl);
+    curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &reply.httpStatus);
+    curl_slist_free_all(headers);
+    curl_easy_cleanup(curl);
+    return reply;
+}
+
+// Gemini puts a readable message in error.message.
+static std::string errorMessageOf(const HttpReply& reply) {
+    std::string message = reply.body.substr(0, 300);
+    json errorJson = json::parse(reply.body, nullptr, false);
+    if (!errorJson.is_discarded() && errorJson.contains("error") && errorJson["error"].is_object()) {
+        message = errorJson["error"].value("message", message);
+    }
+    return message;
+}
+
+// A daily quota will not come back in a few seconds: retrying only burns
+// more of it. A per-minute limit might, so that one is worth one short wait.
+static bool isDailyQuotaError(const HttpReply& reply) {
+    return reply.body.find("PerDay") != std::string::npos ||
+           reply.body.find("per day") != std::string::npos;
+}
 
 LlmResult GeminiClient::complete(const std::string& systemPrompt, const std::string& userPrompt) {
     LlmResult result;
-
-    const std::string url =
-        "https://generativelanguage.googleapis.com/v1beta/models/" + model_ + ":generateContent";
 
     json requestBody = {
         {"systemInstruction", {{"parts", json::array({{{"text", systemPrompt}}})}}},
@@ -49,68 +112,52 @@ LlmResult GeminiClient::complete(const std::string& systemPrompt, const std::str
     // Key goes in a header, never in the URL, so it cannot leak into logs.
     const std::string keyHeader = "x-goog-api-key: " + apiKey_;
 
-    const int maxAttempts = 4;                 // 1 try + 3 retries
-    const int backoffSeconds[] = {1, 2, 4};
+    const int triesPerModel = 3;               // 1 try + 2 short retries
+    const int backoffSeconds[] = {2, 4};
+    std::string failureSummary;                // why each model was skipped
 
-    for (int attempt = 1; attempt <= maxAttempts; ++attempt) {
-        result.attempts = attempt;
+    for (const std::string& model : models_) {
+        const std::string url =
+            "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent";
 
-        // One easy handle per request: handles must not be shared across threads.
-        CURL* curl = curl_easy_init();
-        if (curl == nullptr) {
-            result.error = "curl_easy_init failed";
-            return result;
+        HttpReply reply;
+        for (int tryNumber = 1; tryNumber <= triesPerModel; ++tryNumber) {
+            result.attempts++;
+            reply = postJson(url, keyHeader, requestText);
+
+            bool networkError = reply.curlCode != CURLE_OK;
+            bool overloaded = reply.httpStatus >= 500;
+            bool perMinuteLimit = reply.httpStatus == 429 && !isDailyQuotaError(reply);
+            bool worthRetrying = networkError || overloaded || perMinuteLimit;
+
+            if (worthRetrying && tryNumber < triesPerModel) {
+                std::this_thread::sleep_for(std::chrono::seconds(backoffSeconds[tryNumber - 1]));
+                continue;
+            }
+            break;
+        }
+        result.httpStatus = reply.httpStatus;
+
+        if (reply.curlCode != CURLE_OK) {
+            failureSummary += model + ": network error (" + curl_easy_strerror(reply.curlCode) + "); ";
+            continue;   // try the next model
         }
 
-        struct curl_slist* headers = nullptr;
-        headers = curl_slist_append(headers, "Content-Type: application/json");
-        headers = curl_slist_append(headers, keyHeader.c_str());
-
-        std::string responseBody;
-        curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
-        curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
-        curl_easy_setopt(curl, CURLOPT_POSTFIELDS, requestText.c_str());
-        curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE, static_cast<long>(requestText.size()));
-        curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, appendResponseChunk);
-        curl_easy_setopt(curl, CURLOPT_WRITEDATA, &responseBody);
-        curl_easy_setopt(curl, CURLOPT_TIMEOUT, 120L);         // thinking models can be slow
-        curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 15L);
-        curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);          // required with threads + timeouts
-
-        CURLcode curlCode = curl_easy_perform(curl);
-        long httpStatus = 0;
-        curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &httpStatus);
-        curl_slist_free_all(headers);
-        curl_easy_cleanup(curl);
-
-        result.httpStatus = httpStatus;
-
-        bool networkError = curlCode != CURLE_OK;
-        bool retryableStatus = httpStatus == 429 || httpStatus >= 500;
-        bool canRetry = attempt < maxAttempts;
-
-        if ((networkError || retryableStatus) && canRetry) {
-            std::this_thread::sleep_for(std::chrono::seconds(backoffSeconds[attempt - 1]));
+        // Overloaded, out of quota, or unknown to this key: another model may still work.
+        bool tryNextModel = reply.httpStatus == 429 || reply.httpStatus >= 500 || reply.httpStatus == 404;
+        if (tryNextModel) {
+            failureSummary += model + ": HTTP " + std::to_string(reply.httpStatus) + " " +
+                              errorMessageOf(reply).substr(0, 120) + "; ";
             continue;
         }
 
-        if (networkError) {
-            result.error = std::string("network error: ") + curl_easy_strerror(curlCode);
+        if (reply.httpStatus != 200) {
+            // 400/401/403 (bad key, bad request): every model would fail the same way.
+            result.error = "HTTP " + std::to_string(reply.httpStatus) + ": " + errorMessageOf(reply);
             return result;
         }
 
-        if (httpStatus != 200) {
-            // Gemini puts a readable message in error.message.
-            std::string message = responseBody.substr(0, 300);
-            json errorJson = json::parse(responseBody, nullptr, false);
-            if (!errorJson.is_discarded() && errorJson.contains("error")) {
-                message = errorJson["error"].value("message", message);
-            }
-            result.error = "HTTP " + std::to_string(httpStatus) + ": " + message;
-            return result;
-        }
-
-        json responseJson = json::parse(responseBody, nullptr, false);
+        json responseJson = json::parse(reply.body, nullptr, false);
         if (responseJson.is_discarded()) {
             result.error = "response was not JSON";
             return result;
@@ -146,10 +193,11 @@ LlmResult GeminiClient::complete(const std::string& systemPrompt, const std::str
 
         result.ok = true;
         result.text = combinedText;
+        result.modelUsed = model;
         return result;
     }
 
-    result.error = "gave up after retries";
+    result.error = "every model failed: " + failureSummary;
     return result;
 }
 
@@ -175,6 +223,7 @@ LlmResult ScriptedLlmClient::complete(const std::string&, const std::string& use
     result.ok = true;
     result.httpStatus = 200;
     result.text = replies_[index];
+    result.modelUsed = "mock";
     result.inputTokens = 0;
     result.outputTokens = 0;
     return result;
@@ -283,7 +332,28 @@ std::unique_ptr<LlmClient> makeLlmClientFromEnv(std::string& errorMessage) {
         errorMessage = "GEMINI_API_KEY and GEMINI_MODEL must be set (or SELFHEAL_LLM=mock)";
         return nullptr;
     }
-    return std::make_unique<GeminiClient>(apiKey, model);
+    // GEMINI_MODEL may list several models, tried in order: "a,b,c".
+    std::vector<std::string> models;
+    size_t start = 0;
+    while (start <= model.size()) {
+        size_t comma = model.find(',', start);
+        std::string one = model.substr(start, comma == std::string::npos ? std::string::npos : comma - start);
+        one.erase(0, one.find_first_not_of(" \t"));
+        size_t lastChar = one.find_last_not_of(" \t");
+        one = lastChar == std::string::npos ? "" : one.substr(0, lastChar + 1);
+        if (!one.empty()) {
+            models.push_back(one);
+        }
+        if (comma == std::string::npos) {
+            break;
+        }
+        start = comma + 1;
+    }
+    if (models.empty()) {
+        errorMessage = "GEMINI_MODEL has no model names";
+        return nullptr;
+    }
+    return std::make_unique<GeminiClient>(apiKey, models);
 }
 
 }  // namespace selfheal
