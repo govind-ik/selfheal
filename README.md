@@ -1,6 +1,6 @@
 # selfheal
 
-**selfheal turns a one-line idea into a running web app, and fixes its own bugs until it works.**
+**selfheal turns a one-line idea into a running web app, then fixes it until its checks pass.**
 
 You type *"expense tracker with categories"*. A model writes a small FastAPI app plus three
 HTTP checks. A C++ platform runs the app inside a resource-limited sandbox, checks it, and when
